@@ -3,7 +3,7 @@ import bcrypt from 'bcrypt'
 import { prisma } from "../../../../src/lib/prisma";
 import jwt from 'jsonwebtoken'
 import { JWT_SECRET } from "../config/config";
-import { log } from "console";
+
 
 const router = Router();
 

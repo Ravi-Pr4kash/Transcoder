@@ -4,6 +4,13 @@ import { Prisma } from '../../../prisma/generated/prisma/client';
 import authMiddleware, { AuthenticatedRequest } from '../../user/src/middleware/authMiddleware';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { prisma } from '../../../src/lib/prisma';
+import  { Redis } from 'ioredis'
+
+
+const redis = new Redis({
+    host:process.env.REDIS_HOST,
+    port: Number(process.env.REDIS_PORT)
+})
 
 
 const router = Router();
@@ -16,6 +23,7 @@ const s3Client = new S3Client({
         accessKeyId: process.env.R2_ACCESS_KEY_ID!,
         secretAccessKey: process.env.R2_SECRET_ACCESS_KEY!
     },
+    sha256: undefined
 })
 
 
@@ -29,20 +37,17 @@ const getUploadUrl: RequestHandler = async (req, res) => {
                 return res.status(400).json({ message: "fileName and contentType are required" })
             }
 
-            //Define the storage path (key)
             const fileKey = `upload/raw/${userId}/${Date.now()}-${fileName}`
 
-            //Generate the Presigned URL for direct upload to R2
             const command = new PutObjectCommand({
                 Bucket: process.env.R2_BUCKET_NAME,
                 Key: fileKey,
                 ContentType: contentType
             })
 
-            const uploadUrl = await getSignedUrl(s3Client, command, { expiresIn: 900,
-                signableHeaders: new Set(['host', 'content-type']), })
+            const uploadUrl = await getSignedUrl(s3Client, command, { expiresIn: 900,})
 
-            //Create the video record in the database
+    
             const videoRecord = await prisma.video.create({
                 data: {
                     title: title || fileName,
@@ -52,7 +57,7 @@ const getUploadUrl: RequestHandler = async (req, res) => {
                 }
             })
 
-            //Return details
+   
 
             return res.status(200).json({
                 message: "Upload Initialised",
@@ -65,6 +70,23 @@ const getUploadUrl: RequestHandler = async (req, res) => {
         return res.status(500).json({ message: "Error initializing upload" });
     }
 }
+
+
+router.post('/confirm-upload', authMiddleware, async (req, res) => {
+    const authReq = req as AuthenticatedRequest
+    const { videoId } = authReq.body
+
+    const video = await prisma.video.findUnique({ where: { id: Number(videoId) } })
+    if (!video) return res.status(404).json({ message: "Video not found" })
+
+    await redis.lpush('transcode:queue', JSON.stringify({
+        videoId: video.id,
+        rawURL: video.rawURL,
+        userId: video.userId
+    }))
+
+    return res.status(200).json({ message: "Transcoding started" })
+})
 
 
 router.post('/get-upload-url',authMiddleware, getUploadUrl)
